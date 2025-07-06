@@ -1,0 +1,18 @@
+{
+    #main;
+    #name: siv;
+    #desc: Simple Image Viewer;
+
+    #arg;
+    desc: filename to print;
+    meta: FILENAMES;
+    type: strings;
+    default:;
+
+    #flag;
+    long: ratio;
+    short: R;
+    desc: set magnitude ratio (default: 130%);
+    type: number;
+    default: 130;
+}

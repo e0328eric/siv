@@ -16,10 +16,7 @@ const c = @cImport({
 const ArrayList = std.ArrayList;
 const Allocator = mem.Allocator;
 
-const MAX_SCREEN_WIDTH = 2400;
-const MAX_IMAGE_HEIGHT = 1350;
-const PANE_HEIGHT = 40;
-const MAX_SCREEN_HEIGHT = MAX_IMAGE_HEIGHT + PANE_HEIGHT;
+const PANE_HEIGHT: usize = 40;
 
 const WebpImgMagic = packed struct {
     magic1: u32,
@@ -27,10 +24,26 @@ const WebpImgMagic = packed struct {
     magic2: u64,
 };
 const Image = struct {
+    image: ?rl.Image,
     texture: ?rl.Texture2D,
     filename: [:0]const u8,
-    width: usize,
-    height: usize,
+
+    fn width(self: @This()) usize {
+        if (self.image) |img| return @intCast(img.width) else return 0;
+    }
+
+    fn height(self: @This()) usize {
+        if (self.image) |img| return @intCast(img.height) else return 0;
+    }
+
+    fn deinit(self: @This()) void {
+        if (self.texture) |tt| {
+            rl.UnloadTexture(tt);
+        }
+        if (self.image) |img| {
+            rl.UnloadImage(img);
+        }
+    }
 };
 
 pub fn main() !void {
@@ -46,8 +59,7 @@ pub fn main() !void {
 
     const allocator = std.heap.c_allocator;
 
-    const commands = @embedFile("./commands.json");
-    var zlap = try @import("zlap").Zlap.init(allocator, commands);
+    var zlap = try @import("zlap").Zlap(@embedFile("./commands.zlap")).init(allocator);
     defer zlap.deinit();
 
     if (zlap.is_help) {
@@ -83,7 +95,8 @@ pub fn main() !void {
         try filenames.append(filename);
     }
 
-    rl.InitWindow(MAX_SCREEN_WIDTH, MAX_SCREEN_HEIGHT, "Simple Image Viewer");
+    rl.SetConfigFlags(rl.FLAG_WINDOW_RESIZABLE);
+    rl.InitWindow(800, 600, "Simple Image Viewer");
     defer rl.CloseWindow();
     rl.SetTargetFPS(60);
 
@@ -93,18 +106,13 @@ pub fn main() !void {
     var images = try ArrayList(Image).initCapacity(allocator, filenames.items.len);
     for (filenames.items) |filename| {
         try images.append(.{
+            .image = null,
             .texture = null,
             .filename = filename,
-            .width = 0,
-            .height = 0,
         });
     }
     defer {
-        for (images.items) |img| {
-            if (img.texture) |texture| {
-                rl.UnloadTexture(texture);
-            }
-        }
+        for (images.items) |img| img.deinit();
         images.deinit();
     }
     try getImagesList(allocator, &images, filenames, 0, 10);
@@ -123,26 +131,28 @@ pub fn main() !void {
                 idx = if (idx + 1 >= images.items.len) 0 else idx + 1;
                 init_direction = .right;
             },
+            rl.KEY_R => {
+                rl.UnloadTexture(images.items[idx].texture.?);
+                rl.ImageResize(&images.items[idx].image.?, rl.GetScreenWidth(), rl.GetScreenHeight());
+                images.items[idx].texture = rl.LoadTextureFromImage(images.items[idx].image.?);
+            },
             rl.KEY_E => allow_scale = !allow_scale,
             else => {},
         }
-        if (images.items[idx].texture == null) {
+        if (images.items[idx].image == null) {
             switch (init_direction) {
                 .left => try getImagesList(allocator, &images, filenames, idx, idx + 10),
                 .right => try getImagesList(allocator, &images, filenames, idx -| 10, idx),
             }
         }
+
+        if (rl.IsWindowResized()) {
+            rl.UnloadTexture(images.items[idx].texture.?);
+            rl.ImageResize(&images.items[idx].image.?, rl.GetScreenWidth(), rl.GetScreenHeight());
+            images.items[idx].texture = rl.LoadTextureFromImage(images.items[idx].image.?);
+        }
         const image = images.items[idx];
         const image_texture = image.texture.?;
-
-        const scale_ratio: f32 = if (allow_scale) mag_ratio else 1.0;
-        const img_width = @as(f32, @floatFromInt(image.width)) * scale_ratio;
-        const img_height = @as(f32, @floatFromInt(image.height)) * scale_ratio;
-
-        rl.SetWindowSize(
-            @intFromFloat(img_width),
-            @as(i32, @intFromFloat(img_height)) + PANE_HEIGHT,
-        );
 
         {
             rl.BeginDrawing();
@@ -153,12 +163,12 @@ pub fn main() !void {
                 image_texture,
                 .{ .x = 0.0, .y = 0.0 },
                 0.0,
-                scale_ratio,
+                1.0,
                 rl.WHITE,
             );
             rl.DrawRectangleV(
-                .{ .x = 0.0, .y = img_height },
-                .{ .x = img_width, .y = @floatFromInt(PANE_HEIGHT) },
+                .{ .x = 0.0, .y = @floatFromInt(image.height()) },
+                .{ .x = @floatFromInt(image.width()), .y = @floatFromInt(PANE_HEIGHT) },
                 rl.BLACK,
             );
 
@@ -167,7 +177,7 @@ pub fn main() !void {
                 image.filename,
                 .{
                     .x = 10.0,
-                    .y = img_height + @as(f32, @floatFromInt(PANE_HEIGHT >> 2)),
+                    .y = @as(f32, @floatFromInt((PANE_HEIGHT >> 2) + image.height())),
                 },
                 PANE_HEIGHT >> 1,
                 0.0,
@@ -246,38 +256,21 @@ fn getImagesList(
 
     const end = @min(filenames.items.len, from + step);
     errdefer {
-        for (from..end) |idx| {
-            if (images.items[idx].texture) |texture| {
-                rl.UnloadTexture(texture);
-            }
-            images.items[idx].texture = null;
-        }
+        for (from..end) |idx| images.items[idx].deinit();
         images.deinit();
     }
 
     for (from..end) |idx| {
-        if (images.items[idx].texture != null) continue;
+        if (images.items[idx].image != null) continue;
 
         const filename = filenames.items[idx];
-        var img_raylib = if (try isWebpImage(filename))
+        const img_raylib = if (try isWebpImage(filename))
             try getImageFromWebp(allocator, filename)
         else
             try getImageFromOther(allocator, filename);
-        defer rl.UnloadImage(img_raylib);
+        errdefer rl.UnloadImage(img_raylib);
 
-        var img_height = @min(MAX_IMAGE_HEIGHT, img_raylib.height);
-        var img_width = @divTrunc(img_raylib.width * img_height, img_raylib.height);
-        if (img_width > MAX_SCREEN_WIDTH) {
-            img_height = @divTrunc(img_height * img_width, MAX_SCREEN_WIDTH);
-            img_width = MAX_SCREEN_WIDTH;
-        }
-        rl.ImageResize(&img_raylib, @intCast(img_width), @intCast(img_height));
-
-        const texture = rl.LoadTextureFromImage(img_raylib);
-        errdefer rl.UnloadTexture(texture);
-
-        images.items[idx].texture = texture;
-        images.items[idx].width = @intCast(img_width);
-        images.items[idx].height = @intCast(img_height);
+        images.items[idx].image = img_raylib;
+        images.items[idx].texture = rl.LoadTextureFromImage(img_raylib);
     }
 }
