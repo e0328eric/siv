@@ -1,5 +1,6 @@
 {
   "dependencies": [
     "libwebp"
-  ]
+  ],
+  "builtin-baseline": "f33cc491c85a7d643c5ab6da1667c1458e6d7abf"
 }
