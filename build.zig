@@ -26,8 +26,8 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addImport("zlap", zlap);
     exe.linkLibrary(raylib_lib.artifact("raylib"));
     if (target.result.os.tag == .windows) {
-        exe.addIncludePath(b.path("./vcpkg_installed/x64-mingw-static/include"));
-        exe.addLibraryPath(b.path("./vcpkg_installed/x64-mingw-static/lib"));
+        exe.addIncludePath(b.path("./vcpkg_installed/x64-windows/include"));
+        exe.addLibraryPath(b.path("./vcpkg_installed/x64-windows/lib"));
     }
     exe.linkSystemLibrary("libwebp");
     exe.linkSystemLibrary("libwebpdecoder");
@@ -47,7 +47,6 @@ pub fn build(b: *std.Build) void {
     const vcpkg_substep = b.addSystemCommand(&[_][]const u8{
         "vcpkg",
         "install",
-        "--triplet=x64-mingw-static",
     });
     vcpkg_step.dependOn(&vcpkg_substep.step);
 
