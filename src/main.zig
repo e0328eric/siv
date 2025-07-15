@@ -46,8 +46,7 @@ pub fn main() !void {
 
     const allocator = std.heap.c_allocator;
 
-    const commands = @embedFile("./commands.json");
-    var zlap = try @import("zlap").Zlap.init(allocator, commands);
+    var zlap = try @import("zlap").Zlap(@embedFile("./commands.zlap")).init(allocator);
     defer zlap.deinit();
 
     if (zlap.is_help) {

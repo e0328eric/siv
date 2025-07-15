@@ -25,15 +25,12 @@ pub fn build(b: *std.Build) void {
     exe.linkLibC();
     exe.root_module.addImport("zlap", zlap);
     exe.linkLibrary(raylib_lib.artifact("raylib"));
-    if (target.result.os.tag == .linux) {
-        exe.linkSystemLibrary("libwebp");
-        exe.linkSystemLibrary("libwebpdecoder");
-    } else if (target.result.os.tag == .windows) {
+    if (target.result.os.tag == .windows) {
         exe.addIncludePath(b.path("./vcpkg_installed/x64-mingw-static/include"));
         exe.addLibraryPath(b.path("./vcpkg_installed/x64-mingw-static/lib"));
-        exe.linkSystemLibrary("webp");
-        exe.linkSystemLibrary("webpdecoder");
     }
+    exe.linkSystemLibrary("libwebp");
+    exe.linkSystemLibrary("libwebpdecoder");
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
