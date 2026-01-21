@@ -1,7 +1,5 @@
-/.zig-cache
-/zig-out
-/vcpkg_installed
 /*.jpg
 /*.jpeg
 /*.png
 /*.webp
+/*.exe
