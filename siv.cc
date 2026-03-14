@@ -77,19 +77,23 @@ static ProgramArgs parse_args(int argc, char** argv) {
     return args;
 }
 
-static void update_window_title(SDL_Window* window,
-                                const std::string& filename,
-                                int idx,
-                                int total) {
+static void update_window_title(
+    SDL_Window* window,
+    const std::string& filename,
+    int idx,
+    int total
+) {
     const std::string title =
         "[" + std::to_string(idx + 1) + "/" + std::to_string(total) + "] " + filename;
     SDL_SetWindowTitle(window, title.c_str());
 }
 
-static void load_images_range(SDL_Renderer* renderer,
-                              std::vector<Image>& images,
-                              int center_idx,
-                              int range) {
+static void load_images_range(
+    SDL_Renderer* renderer,
+    std::vector<Image>& images,
+    int center_idx,
+    int range
+) {
     const int count = static_cast<int>(images.size());
     const int start = center_idx;
     const int end = std::min(center_idx + range, count);
@@ -107,9 +111,9 @@ static void load_images_range(SDL_Renderer* renderer,
             continue;
         }
 
-        float w = 0.0f;
-        float h = 0.0f;
-        if (!SDL_GetTextureSize(texture, &w, &h)) {
+    float w = 0.0f;
+    float h = 0.0f;
+    if (!SDL_GetTextureSize(texture, &w, &h)) {
             std::cerr << "Failed to get texture size: " << img_entry.filename
                       << " (" << SDL_GetError() << ")\n";
             SDL_DestroyTexture(texture);
@@ -185,47 +189,47 @@ int main(int argc, char** argv) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             switch (event.type) {
-                case SDL_EVENT_QUIT:
+            case SDL_EVENT_QUIT:
+                running = false;
+                break;
+
+            case SDL_EVENT_KEY_DOWN:
+                switch (event.key.key) {
+                case SDLK_Q:
                     running = false;
                     break;
 
-                case SDL_EVENT_KEY_DOWN:
-                    switch (event.key.key) {
-                        case SDLK_Q:
-                            running = false;
-                            break;
+                case SDLK_E:
+                    allow_scale = !allow_scale;
+                    break;
 
-                        case SDLK_E:
-                            allow_scale = !allow_scale;
-                            break;
+                case SDLK_A:
+                case SDLK_LEFT:
+                    idx = (idx == 0) ? static_cast<int>(images.size()) - 1 : idx - 1;
+                    load_images_range(renderer, images, idx, 10);
+                    update_window_title(window,
+                                        images[idx].filename,
+                                        idx,
+                                        static_cast<int>(images.size()));
+                    break;
 
-                        case SDLK_A:
-                        case SDLK_LEFT:
-                            idx = (idx == 0) ? static_cast<int>(images.size()) - 1 : idx - 1;
-                            load_images_range(renderer, images, idx, 10);
-                            update_window_title(window,
-                                                images[idx].filename,
-                                                idx,
-                                                static_cast<int>(images.size()));
-                            break;
-
-                        case SDLK_D:
-                        case SDLK_RIGHT:
-                            idx = (idx + 1 >= static_cast<int>(images.size())) ? 0 : idx + 1;
-                            load_images_range(renderer, images, idx, 10);
-                            update_window_title(window,
-                                                images[idx].filename,
-                                                idx,
-                                                static_cast<int>(images.size()));
-                            break;
-
-                        default:
-                            break;
-                    }
+                case SDLK_D:
+                case SDLK_RIGHT:
+                    idx = (idx + 1 >= static_cast<int>(images.size())) ? 0 : idx + 1;
+                    load_images_range(renderer, images, idx, 10);
+                    update_window_title(window,
+                                        images[idx].filename,
+                                        idx,
+                                        static_cast<int>(images.size()));
                     break;
 
                 default:
                     break;
+                }
+                break;
+
+            default:
+                break;
             }
         }
 
