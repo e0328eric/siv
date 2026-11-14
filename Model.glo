@@ -1,0 +1,98 @@
+//! Image loading, view transforms and animation timing, independent of the UI.
+#import "Image";
+#import "File_System/File";
+#import "File_System/Metadata";
+#import "Strings/Utf8";
+#public {
+    Bounds :: struct {
+        x: f32;
+        y: f32;
+        width: f32;
+        height: f32;
+    }
+    View :: struct {
+        x: f32;
+        y: f32;
+        scale: f32 = 1;
+        fitted: bool = true;
+    }
+    View ::: #public {
+        fit :: (*#self, area: Bounds, width: ssize, height: ssize, pixel_scale: f32 = 1) {
+            if width <= 0 || height <= 0 || area.width <= 0 || area.height <= 0 return;
+            scale := area.width / cast(f32) width;
+            vertical := area.height / cast(f32) height;
+            if vertical < scale scale = vertical;
+            if scale > 1 / pixel_scale scale = 1 / pixel_scale;
+            #self.scale = scale;
+            #self.x = area.x + (area.width - cast(f32) width * scale) / 2;
+            #self.y = area.y + (area.height - cast(f32) height * scale) / 2;
+            #self.fitted = true;
+        }
+        zoom :: (*#self, x: f32, y: f32, factor: f32) {
+            next := #self.scale * factor;
+            if next < 1.0 / 65536 next = 1.0 / 65536;
+            if next > 128 next = 128;
+            ratio := next / #self.scale;
+            #self.x = x - (x - #self.x) * ratio;
+            #self.y = y - (y - #self.y) * ratio;
+            #self.scale = next;
+            #self.fitted = false;
+        }
+    }
+    Playback :: struct {
+        frame: ssize;
+        elapsed: f32;
+        repeats: u32;
+        playing: bool = true;
+    }
+    Playback ::: #public {
+        /// Returns true when the texture should be updated. Zero delays use 10ms.
+        advance :: (*#self, animation: *const Gif_Animation, seconds: f32) -> bool {
+            if !#self.playing || animation.frames.count <= 1 || seconds <= 0 return false;
+            delta := seconds;
+            if delta > 0.25 delta = 0.25;
+            #self.elapsed += delta;
+            changed := false;
+            while true {
+                delay := cast(f32) animation.frames[#self.frame].delay_ms / 1000;
+                if delay < 0.01 delay = 0.01;
+                if #self.elapsed < delay break;
+                #self.elapsed -= delay;
+                if #self.frame + 1 == animation.frames.count {
+                    if animation.repeat_count != 0 && (
+                        animation.repeat_count < 0 || #self.repeats >= cast(u32) animation.repeat_count
+                    ) {
+                        #self.playing = false;
+                        #self.elapsed = 0;
+                        break;
+                    }
+                    #self.repeats += 1;
+                    #self.frame = 0;
+                } else #self.frame += 1;
+                changed = true;
+            }
+            return changed;
+        }
+    }
+
+    read_document :: (path: str) -> Image_Error!Gif_Animation {
+        size := file_size(path).unwrap_or(0);
+        if size <= 0 || size > 536870912 return .Err(
+            .{ .message = "image is empty, unreadable or exceeds 512 MiB" }
+        );
+        if read_file_up_to(path, cast(ssize) size) == {
+            case .Err;
+                return .Err(.{ .message = "cannot read image file" });
+            case .Ok(bytes);
+                defer bytes.free();
+                if bytes.count != cast(ssize) size return .Err(
+                    .{ .message = "short image file read" }
+                );
+                if image_format(bytes.bytes()) == .Gif return Gif_Animation.decode(bytes.bytes());
+                image := Image.image_decode(bytes.bytes())?;
+                document: Gif_Animation = .{ .width = image.width, .height = image.height };
+                document.frames.push(.{ .image = image });
+                return .Ok(document);
+        }
+    }
+}

@@ -1,0 +1,564 @@
+//! A small native image viewer using only Glosso standard modules.
+Gui :: #import "Gui";
+#import "Fonts.glo";
+#import "Model.glo";
+#import "Image";
+#import "File_System/Directory";
+#import "File_System/Metadata";
+#import "File_System/Path";
+#import "Strings/Utf8";
+#import "Process";
+#import "Process/Environment";
+#import "Format";
+#import "Io";
+#import "Sort";
+#import "Math/Core";
+#import "Context";
+
+File_Path :: struct {
+    value: str;
+}
+
+File_Path ::: instance Freeable {
+    free :: (path: *File_Path) {
+        path.value.free();
+    }
+}
+
+compare_paths :: (a: *const File_Path, b: *const File_Path) -> Ordering {
+    return a.value <=> b.value;
+}
+
+Viewer :: struct {
+    window: Gui.Window;
+    texture: Gui.Texture;
+    fonts: Ui_Fonts;
+    document: Gif_Animation;
+    files: [..]File_Path;
+    selected: ssize = -1;
+    loaded_path: str;
+    error: str;
+    view: View;
+    playback: Playback;
+    ui: Gui.Ui_Context;
+    nearest: bool;
+    fullscreen: bool;
+    dragging: bool;
+    drag_x: f32;
+    drag_y: f32;
+}
+
+Viewer ::: instance Freeable {
+    free :: (v: *Viewer) {
+        Gui.release_texture(v.texture);
+        v.fonts.free();
+        v.document.destroy();
+        v.files.free();
+        v.loaded_path.free();
+        v.error.free();
+    }
+}
+
+show_error :: (v: *Viewer, message: str) {
+    v.error.free();
+    v.error = message.clone();
+    print("siv: {}\n", message);
+}
+
+supported :: (path: str) -> bool {
+    return image_format_from_path(path) != .Auto;
+}
+
+append_directory :: (v: *Viewer, path: str) {
+    if read_directory(path) == {
+    case .Err;
+        show_error(v, tprint("Cannot read directory: {}", path));
+    case .Ok(list);
+        defer list.free();
+        for entry: list.entries {
+            if !supported(entry.name) continue;
+            full := path_join(path, entry.name);
+            if is_regular_file(full).unwrap_or(false) v.files.push(.{ full });
+            else                                      full.free();
+        }
+    }
+}
+
+area_for :: (v: *const Viewer) -> Bounds {
+    size := Gui.window_dimensions(v.window);
+    height := size.y - 92;
+    if height < 1 height = 1;
+    return .{ 0, 44, size.x, height };
+}
+
+texture_flags :: (v: *const Viewer) -> Gui.Texture_Flags {
+    if v.nearest return .Nearest;
+    return .None;
+}
+
+load_at :: (v: *Viewer, index: ssize) -> bool {
+    if index < 0 || index >= v.files.count return false;
+    path := v.files[index].value;
+    if read_document(path) == {
+    case .Err(error);
+        show_error(v, tprint("{}: {}", path_basename(path), error.message));
+        return false;
+    case .Ok(document);
+        texture := Gui.create_texture(
+            cast(s32) document.width,
+            cast(s32) document.height,
+            document.frames[0].image.pixels.view(),
+            texture_flags(v)
+        );
+        if !Gui.texture_valid(texture) {
+            document.destroy();
+            show_error(v, Gui.last_error());
+            return false;
+        }
+        Gui.release_texture(v.texture);
+        v.document.destroy();
+        v.loaded_path.free();
+        v.error.free();
+        empty_error: str;
+        v.error = empty_error;
+        v.document = document;
+        v.texture = texture;
+        v.selected = index;
+        v.loaded_path = path.clone();
+        v.playback = .{};
+        v.view.fit(area_for(v), document.width, document.height, Gui.content_scale(v.window));
+        _ = Gui.set_window_title(v.window, tprint("{} — siv", path_basename(path)));
+        return true;
+    }
+}
+
+open_path :: (v: *Viewer, path: str) {
+    directory := is_directory(path).unwrap_or(false);
+    // Own the input before clearing a list it may have come from.
+    target := path_clean(path);
+    defer target.free();
+    v.files.free();
+    empty: [..]File_Path;
+    v.files = empty;
+    v.selected = -1;
+    if directory append_directory(v, target);
+    else {
+        append_directory(v, path_dirname(target));
+        found := false;
+        for file: v.files if file.value == target found = true;
+        if !found v.files.push(.{ target.clone() });
+    }
+    _ = v.files.sort_by(compare_paths);
+    start: ssize = 0;
+    if !directory for i: 0..v.files.count if v.files[i].value == target start = i;
+    if !directory {
+        _ = load_at(v, start);
+        return;
+    }
+    for attempt: 0..v.files.count if load_at(v, (start + attempt) % v.files.count) return;
+    if v.files.count == 0 show_error(v, "No PNG, JPEG, WebP or GIF files in this folder");
+}
+
+navigate :: (v: *Viewer, step: ssize) {
+    if v.files.count == 0 return;
+    for attempt: 1..v.files.count + 1 {
+        target := (v.selected + step * attempt) % v.files.count;
+        if target < 0         target += v.files.count;
+        if load_at(v, target) return;
+    }
+}
+
+fit :: (v: *Viewer) {
+    v.view.fit(area_for(v), v.document.width, v.document.height, Gui.content_scale(v.window));
+}
+
+actual_size :: (v: *Viewer) {
+    if v.document.frames.count == 0 return;
+    area := area_for(v);
+    v.view.zoom(
+        area.x + area.width / 2,
+        area.y + area.height / 2,
+        1 / (Gui.content_scale(v.window) * v.view.scale)
+    );
+}
+
+toggle_filter :: (v: *Viewer) {
+    if v.document.frames.count == 0 {
+        v.nearest = !v.nearest;
+        return;
+    }
+    flags: Gui.Texture_Flags = .Nearest;
+    if v.nearest flags = .None;
+    texture := Gui.create_texture(
+        cast(s32) v.document.width,
+        cast(s32) v.document.height,
+        v.document.frames[v.playback.frame].image.pixels.view(),
+        flags
+    );
+    if !Gui.texture_valid(texture) {
+        show_error(v, Gui.last_error());
+        return;
+    }
+    Gui.release_texture(v.texture);
+    v.texture = texture;
+    v.nearest = !v.nearest;
+}
+
+toggle_play :: (v: *Viewer) {
+    if !v.playback.playing && v.playback.frame + 1 == v.document.frames.count {
+        v.playback.frame = 0;
+        v.playback.repeats = 0;
+        v.playback.elapsed = 0;
+    }
+    v.playback.playing = !v.playback.playing;
+    if v.document.frames.count > 0
+        _ = Gui.update_texture(v.texture, v.document.frames[v.playback.frame].image.pixels.view());
+}
+
+draw_label :: (
+    v: *const Viewer,
+    text: str,
+    x: f32,
+    y: f32,
+    color: Gui.Color = .{ 0.88, 0.91, 0.95, 1 }
+) {
+    font := v.fonts.font();
+    if Gui.font_valid(font) Gui.text(font, text, .{ x, y }, color);
+    else                    Gui.label(text, .{ x, y }, 16, color);
+}
+
+button :: (v: *Viewer, id: u64, bounds: Gui.Rect, label: str) -> bool {
+    clicked := Gui.ui_button(&v.ui, id, bounds, label);
+    color: Gui.Color = .{ 0.16, 0.19, 0.23, 1 };
+    if v.ui.hot_id == id    color = .{ 0.22, 0.28, 0.33, 1 };
+    if v.ui.active_id == id color = .{ 0.15, 0.38, 0.42, 1 };
+    Gui.rectangle(bounds, color);
+    if v.ui.focus_id == id
+        Gui.rectangle(.{ bounds.x, bounds.y, bounds.width, 2 }, .{ 0.3, 0.8, 0.8, 1 });
+    draw_label(v, label, bounds.x + 10, bounds.y + 6);
+    return clicked;
+}
+
+draw :: (v: *Viewer) -> bool {
+    size := Gui.window_dimensions(v.window);
+    area := area_for(v);
+    Gui.rectangle(.{ 0, 0, size.x, size.y }, .{ 0.065, 0.075, 0.09, 1 });
+    Gui.set_clip(.{ area.x, area.y, area.width, area.height });
+    if Gui.texture_valid(v.texture) {
+        image: Gui.Rect = .{
+            v.view.x,
+            v.view.y,
+            cast(f32) v.document.width * v.view.scale,
+            cast(f32) v.document.height * v.view.scale
+        };
+        // Only shade the visible image's checkerboard, so a large zoom stays cheap.
+        left := area.x.max(image.x);
+        top := area.y.max(image.y);
+        right := (area.x + area.width).min(image.x + image.width);
+        bottom := (area.y + area.height).min(image.y + image.height);
+        row: ssize = 0;
+        y := top;
+        while y < bottom {
+            col: ssize = 0;
+            x := left;
+            while x < right {
+                color: f32 = 0.19;
+                if (row + col) % 2 == 0 color = 0.25;
+                Gui.rectangle(
+                    .{ x, y, (right - x).min(16), (bottom - y).min(16) },
+                    .{ color, color, color, 1 }
+                );
+                x += 16;
+                col += 1;
+            }
+            y += 16;
+            row += 1;
+        }
+        if !Gui.draw_texture(v.texture, image) return false;
+    } else {
+        draw_label(v, "Drop an image or folder into this window", 32, area.y + area.height / 2 - 20);
+        draw_label(
+            v,
+            "PNG  JPEG  WebP  GIF",
+            32,
+            area.y + area.height / 2 + 8,
+            .{ 0.5, 0.65, 0.72, 1 }
+        );
+    }
+    Gui.reset_clip();
+    Gui.rectangle(.{ 0, 0, size.x, 44 }, .{ 0.10, 0.12, 0.15, 1 });
+    Gui.rectangle(.{ 0, size.y - 48, size.x, 48 }, .{ 0.10, 0.12, 0.15, 1 });
+    if button(v, 1, .{ 8, 7, 48, 30 }, "<")     navigate(v, -1);
+    if button(v, 2, .{ 62, 7, 48, 30 }, ">")    navigate(v, 1);
+    if button(v, 3, .{ 120, 7, 64, 30 }, "Fit") fit(v);
+    if button(v, 4, .{ 190, 7, 64, 30 }, "1:1") actual_size(v);
+    play: str = "Play";
+    if v.playback.playing                      play = "Pause";
+    if button(v, 5, .{ 264, 7, 82, 30 }, play) toggle_play(v);
+    filter: str = "Smooth";
+    if v.nearest                                 filter = "Pixel";
+    if button(v, 6, .{ 352, 7, 96, 30 }, filter) toggle_filter(v);
+    if v.document.frames.count > 0 {
+        Gui.set_clip(.{ 462, 10, (size.x - 474).max(0), 26 });
+        draw_label(v, path_basename(v.loaded_path), 462, 13);
+        Gui.reset_clip();
+        status := tprint(
+            "{} x {}    {}%    {}/{}    frame {}/{}",
+            v.document.width,
+            v.document.height,
+            cast(s32)(v.view.scale * Gui.content_scale(v.window) * 100 + 0.5),
+            v.selected + 1,
+            v.files.count,
+            v.playback.frame + 1,
+            v.document.frames.count
+        );
+        draw_label(v, status, 12, size.y - 42);
+    }
+    if v.error.count > 0 draw_label(v, v.error, 12, size.y - 20, .{ 1, 0.55, 0.45, 1 });
+    else draw_label(
+        v,
+        #string,oneline
+            \\Wheel: zoom  Drag: pan  Arrows: files  Space: play  F: fit  1: actual  F11: fullscreen
+            \\Esc, Q: Quit
+        ,
+        12,
+        size.y - 20,
+        .{ 0.5, 0.62, 0.7, 1 }
+    );
+    return true;
+}
+
+help :: () {
+    print(
+        #string
+            \\siv [OPTIONS] [IMAGE | DIRECTORY ...]
+            \\  --platform auto|wayland|x11  Choose Linux window system
+            \\  --font FILE.ttf|otf          UI font (default: installed Nerd Font)
+            \\  --cjk-font FILE.ttf|otf      Korean/CJK fallback (default: auto-detect)
+            \\  --nearest                    Use nearest-neighbor filtering
+            \\  --frames N --headless        Exit after N frames; optional hidden window
+            \\  --screenshot FILE.png        Save final frame
+            \\  --start-frame N              Start at a GIF frame (zero based)
+            \\  --help                       Show this help\n"
+    );
+}
+
+main :: () -> s32 {
+    args := get_cmdline_args();
+    inputs: [..]str;
+    defer inputs.free();
+
+    headless := false;
+    nearest := false;
+    frames: ssize = 0;
+    start_frame: ssize = -1;
+    screenshot: str = "";
+    font_path: str = "";
+    cjk_font_path: str = "";
+    i: ssize = 1;
+    while i < args.count {
+        arg := args[i];
+        i += 1;
+
+        if #partial arg == {
+        case "--help", "-h";
+            help();
+            return 0;
+        case "--headless";
+            headless = true;
+            continue;
+        case "--nearest";
+            nearest = true;
+            continue;
+        case "--";
+            while i < args.count {
+                inputs.push(args[i]);
+                i += 1;
+            }
+            break;
+        }
+
+        if arg.starts_with("--") {
+            if i == args.count {
+                print("siv: missing value for {}\n", arg);
+                return 2;
+            }
+            value := args[i];
+            i += 1;
+
+            if arg == {
+            case "--frames";
+                frames = from_string(ssize, value).unwrap_or(-1);
+                if frames <= 0 return 2;
+            case "--start-frame";
+                start_frame = from_string(ssize, value).unwrap_or(-1);
+                if start_frame < 0 return 2;
+            case "--screenshot";
+                screenshot = value;
+            case "--font";
+                font_path = value;
+            case "--cjk-font";
+                cjk_font_path = value;
+            case "--platform";
+                if value != "auto" && value != "wayland" && value != "x11" {
+                    print("siv: unknown platform {}\n", value);
+                    return 2;
+                }
+                _ = environment_set("GLOSSO_GUI_PLATFORM", value);
+            else;
+                print("siv: unknown option {}\n", arg);
+                return 2;
+            }
+        } else inputs.push(arg);
+    }
+    if headless && frames == 0 frames = 1;
+
+    flags: Gui.Window_Flags = .High_Dpi;
+    if headless flags |= .Hidden;
+    else        flags |= .VSync;
+
+    window := Gui.create_window(1000, 720, "siv", flags);
+    if !Gui.window_valid(window) {
+        print("siv: {}\n", Gui.last_error());
+        return 1;
+    }
+    defer Gui.destroy_window(window);
+
+    #if OUT.os == .Windows {
+        executable := current_executable_path();
+        defer executable.free();
+        directory := path_dirname(executable);
+        icon := tprint("{}/assets/siv.ico", directory);
+        if !is_regular_file(icon).unwrap_or(false) icon = tprint("{}/../assets/siv.ico", directory);
+        if !Gui.set_window_icon(window, icon) print("siv: {}: {}\n", icon, Gui.last_error());
+    }
+
+    Gui.set_frame_rate(window, 60);
+    v: Viewer = .{ .window = window, .nearest = nearest };
+    v.ui.render = false;
+    defer v.free();
+
+    if inputs.count == 1 open_path(&v, inputs[0]);
+    else if inputs.count > 1 {
+        for input: inputs {
+            if is_directory(input).unwrap_or(false) append_directory(&v, input);
+            else                                    v.files.push(.{ input.clone() });
+        }
+        for index: 0..v.files.count if load_at(&v, index) break;
+    }
+    if start_frame >= 0 {
+        if start_frame >= v.document.frames.count {
+            print("siv: GIF frame out of range\n");
+            return 2;
+        }
+        v.playback.frame = start_frame;
+        v.playback.playing = false;
+        _ = Gui.update_texture(v.texture, v.document.frames[start_frame].image.pixels.view());
+    }
+
+    print("siv: {} / {} image(s)\n", Gui.window_platform(window), v.files.count);
+
+    count: ssize = 0;
+    quit := false;
+    while !quit && Gui.update_window_events(window) {
+        Gui.begin_ui(&v.ui, Gui.pointer_position(window));
+        batch := Gui.input_events(window);
+        for index: 0..batch.count {
+            event := Gui.input_event(batch, cast(u32) index);
+            _ = Gui.feed_ui_event(&v.ui, event);
+
+            if #partial event.kind == {
+            case .Drop;
+                path := Gui.dropped_file(batch, event);
+                defer path.free();
+                open_path(&v, path);
+            case .Resize if v.view.fitted;
+                fit(&v);
+            case .Focus if event.action == .Release;
+                v.dragging = false;
+            }
+
+            area := area_for(&v);
+            inside := event.y >= area.y && event.y < area.y + area.height;
+
+            if event.kind == .Scroll && inside
+                v.view.zoom(event.x, event.y, pow(cast(f32) 1.2, event.dy.max(-10).min(10)));
+
+            if event.kind == .PointerButton && event.button == .Left {
+                if event.action == .Press && inside {
+                    v.dragging = true;
+                    v.drag_x = event.x;
+                    v.drag_y = event.y;
+                }
+                if event.action == .Release v.dragging = false;
+            }
+            if event.kind == .PointerMove && v.dragging {
+                v.view.x += event.x - v.drag_x;
+                v.view.y += event.y - v.drag_y;
+                v.view.fitted = false;
+                v.drag_x = event.x;
+                v.drag_y = event.y;
+            }
+            if event.kind == .Key && (event.action == .Press || event.action == .Repeat) &&
+                (
+                    v.ui.focus_id == 0 || (
+                        event.key != .Space && event.key != .Enter && event.key != .Tab
+                    )
+                ) {
+                if #partial event.key == {
+                case .Escape, .Q;
+                    quit = true;
+                case .Right, .PageDown;
+                    navigate(&v, 1);
+                case .Left, .PageUp;
+                    navigate(&v, -1);
+                case .F;
+                    fit(&v);
+                case .Digit1;
+                    actual_size(&v);
+                case .Equal, .Minus;
+                    area := area_for(&v);
+                    factor: f32 = 1.2;
+                    if event.key == .Minus factor = 1 / 1.2;
+                    v.view.zoom(area.width / 2, area.y + area.height / 2, factor);
+                case .Space;
+                    toggle_play(&v);
+                case .N;
+                    toggle_filter(&v);
+                case .R if v.selected >= 0;
+                    _ = load_at(&v, v.selected);
+                case .F11;
+                    v.fullscreen = !v.fullscreen;
+                    Gui.set_fullscreen(window, v.fullscreen);
+                }
+            }
+        }
+        if quit break;
+        if !Gui.begin_render_frame(window) {
+            print("siv: {}\n", Gui.last_error());
+            return 1;
+        }
+        v.fonts.refresh(Gui.content_scale(v.window), font_path, cjk_font_path);
+        if v.view.fitted fit(&v);
+        if v.playback.advance(&v.document, Gui.frame_seconds(window)) &&
+           !Gui.update_texture(v.texture, v.document.frames[v.playback.frame].image.pixels.view())
+            return 1;
+        if !draw(&v) {
+            print("siv: {}\n", Gui.last_error());
+            return 1;
+        }
+        Gui.end_ui(&v.ui);
+        count += 1;
+        if frames > 0 && count >= frames {
+            if screenshot.count > 0 && !Gui.save_frame(window, screenshot) {
+                print("siv: {}\n", Gui.last_error());
+                return 1;
+            }
+            quit = true;
+        }
+        Gui.present_frame(window);
+        reset_temporary_storage();
+    }
+    if inputs.count > 0 && v.document.frames.count == 0 return 1;
+    return 0;
+}

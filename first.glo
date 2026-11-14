@@ -1,0 +1,32 @@
+#import "Compiler";
+#import "File_System/Path";
+#import "Format";
+#import "Io";
+
+#comptime {
+    set_current_output(false);
+    directory := path_dirname(#source_location.filename);
+
+    profile := Build_Profile.create("siv");
+    options := profile.options();
+
+    options.output_directory = tprint("{}/build", directory);
+    options.output_name = "siv";
+    options.optimization_level = .O3;
+
+    if OUT.os == .Windows {
+        // Link for the GUI subsystem so launching siv opens no console window.
+        // Glosso's `wmainCRTStartup` entry still runs `main` unchanged.
+        options.linker_args.push("/subsystem:windows");
+    }
+
+    profile.set_options(options);
+
+    if compile_file(tprint("{}/main.glo", directory), profile) == {
+        case .Ok(log);    print("{}", log);
+        case .Err(error); print("{}\n",error.message); exit(error.status);
+    }
+    print("siv: {}/build/siv\n",directory);
+}
+
+main :: () {}
