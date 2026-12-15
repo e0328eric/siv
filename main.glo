@@ -227,15 +227,15 @@ draw_label :: (
     else                    Gui.label(text, .{ x, y }, 16, color);
 }
 
-button :: (v: *Viewer, id: u64, bounds: Gui.Rect, label: str) -> bool {
-    clicked := Gui.ui_button(&v.ui, id, bounds, label);
+button :: (v: *Viewer, id: u64, bounds: Gui.Rect, caption: str) -> bool {
+    clicked := Gui.ui_button(&v.ui, id, bounds, caption);
     color: Gui.Color = .{ 0.16, 0.19, 0.23, 1 };
     if v.ui.hot_id == id    color = .{ 0.22, 0.28, 0.33, 1 };
     if v.ui.active_id == id color = .{ 0.15, 0.38, 0.42, 1 };
     Gui.rectangle(bounds, color);
     if v.ui.focus_id == id
         Gui.rectangle(.{ bounds.x, bounds.y, bounds.width, 2 }, .{ 0.3, 0.8, 0.8, 1 });
-    draw_label(v, label, bounds.x + 10, bounds.y + 6);
+    draw_label(v, caption, bounds.x + 10, bounds.y + 6);
     return clicked;
 }
 

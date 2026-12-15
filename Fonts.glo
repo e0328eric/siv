@@ -7,13 +7,13 @@ Gui :: #import "Gui";
 #import "Io";
 #import "Typeclass";
 
-#public {
-    Ui_Fonts :: struct {
-        ui: Gui.Font;
-        korean: Gui.Font;
-        cjk: Gui.Font;
-        scale: f32;
-    }
+#enable(public);
+
+Ui_Fonts :: struct {
+    ui: Gui.Font;
+    korean: Gui.Font;
+    cjk: Gui.Font;
+    scale: f32;
 }
 
 Ui_Fonts ::: instance Freeable {
@@ -26,7 +26,7 @@ Ui_Fonts ::: instance Freeable {
     }
 }
 
-Ui_Fonts ::: #public {
+Ui_Fonts ::: {
     font :: (*const #self) -> Gui.Font {
         if Gui.font_valid(#self.ui) return #self.ui;
         if Gui.font_valid(#self.korean) return #self.korean;
@@ -93,50 +93,50 @@ Ui_Fonts ::: #public {
     }
 }
 
-#private {
-    first_font :: (paths: []const str, scale: f32) -> Gui.Font {
-        for path: paths {
-            font := Gui.load_font(path, 16, scale);
-            if Gui.font_valid(font) return font;
-        }
-        return .{};
-    }
+#disable(public);
 
-    system_font :: (pattern: str, language: str, scale: f32) -> Gui.Font {
-        #if OUT.os == .Linux {
-            // Fontconfig also finds user-installed fonts and Nix store paths.
-            // Sorted candidates let unsupported TTC/variable fonts fall through.
-            if run_command(
-                "fc-match", "--sort", "--format", "%{file}\t%{lang}\n", pattern,
-                .capture_and_return_output = true, .timeout_ms = 2000
-            ) == {
-                case .Err(error);
-                    if error.child.valid {
-                        _ = error.child.terminate();
-                        _ = error.child.wait();
-                    }
-                case .Ok(output);
-                    defer output.free();
-                    if output.timeout_reached || !output.status.exited || output.status.code != 0 return .{};
-                    lines := output.output_string.split("\n");
-                    defer lines.free();
-                    for line: lines {
-                        if line.split_once("\t") == {
-                            case null;
-                                continue;
-                            case ?fields;
-                                // Fontconfig's final substitutes may be Latin-only.
-                                if language.count > 0 && !tprint("|{}|", fields.after).contains(
-                                    tprint("|{}|", language)
-                                ) continue;
-                                path := fields.before;
-                                if !path.ends_with(".ttf") && !path.ends_with(".otf") continue;
-                                font := Gui.load_font(path, 16, scale);
-                                if Gui.font_valid(font) return font;
-                        }
-                    }
-            }
-        }
-        return .{};
+first_font :: (paths: []const str, scale: f32) -> Gui.Font {
+    for path: paths {
+        font := Gui.load_font(path, 16, scale);
+        if Gui.font_valid(font) return font;
     }
+    return .{};
+}
+
+system_font :: (pattern: str, language: str, scale: f32) -> Gui.Font {
+    #if OUT.os == .Linux {
+        // Fontconfig also finds user-installed fonts and Nix store paths.
+        // Sorted candidates let unsupported TTC/variable fonts fall through.
+        if run_command(
+            "fc-match", "--sort", "--format", "%{file}\t%{lang}\n", pattern,
+            .capture_and_return_output = true, .timeout_ms = 2000
+        ) == {
+            case .Err(error);
+                if error.child.valid {
+                    _ = error.child.terminate();
+                    _ = error.child.wait();
+                }
+            case .Ok(output);
+                defer output.free();
+                if output.timeout_reached || !output.status.exited || output.status.code != 0 return .{};
+                lines := output.output_string.split("\n");
+                defer lines.free();
+                for line: lines {
+                    if line.split_once("\t") == {
+                        case null;
+                            continue;
+                        case ?fields;
+                            // Fontconfig's final substitutes may be Latin-only.
+                            if language.count > 0 && !tprint("|{}|", fields.after).contains(
+                                tprint("|{}|", language)
+                            ) continue;
+                            path := fields.before;
+                            if !path.ends_with(".ttf") && !path.ends_with(".otf") continue;
+                            font := Gui.load_font(path, 16, scale);
+                            if Gui.font_valid(font) return font;
+                    }
+                }
+        }
+    }
+    return .{};
 }

@@ -1,0 +1,4 @@
+// Windows resources linked into siv.exe by first.glo. Explorer, shortcuts and
+// the taskbar show the executable's first icon group, which the Gui backend
+// also uses as the default window icon.
+1 ICON "siv.ico"

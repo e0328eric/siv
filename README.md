@@ -20,10 +20,13 @@ selects one. HiDPI rendering uses the display's physical framebuffer.
 On Windows, `first.glo` links `siv.exe` for the GUI subsystem
 (`/subsystem:windows`), so starting it opens no console window. Its output
 still reaches a pipe or file when redirected (`siv --help | more`), which the
-test scripts rely on. At startup, siv loads its Windows window icon from
-`assets/siv.ico` next to the executable, then tries `../assets/siv.ico` for
-the repository's build layout. Replace the file and restart siv to change
-the window icon.
+test scripts rely on. It also compiles `assets/siv.rc` with `glosso rc` and
+links `build/siv.res`, embedding `assets/siv.ico` as the icon Explorer and
+shortcuts show for `siv.exe`; rebuild after replacing the icon. At startup,
+siv loads its window icon from `assets/siv.ico` next to the executable, then
+tries `../assets/siv.ico` for the repository's build layout, so replacing the
+file and restarting siv changes the window icon without a rebuild. Without
+either file, the window uses the embedded icon.
 
 Drop an image or folder into the window, or pass one or more paths on the
 command line. A single image adds its neighboring images to the navigation

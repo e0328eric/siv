@@ -1,4 +1,5 @@
 #import "Compiler";
+#import "File_System/Directory";
 #import "File_System/Path";
 #import "Format";
 #import "Io";
@@ -18,6 +19,18 @@
         // Link for the GUI subsystem so launching siv opens no console window.
         // Glosso's `wmainCRTStartup` entry still runs `main` unchanged.
         options.linker_args.push("/subsystem:windows");
+
+        // An executable's file icon is an embedded resource; loading an icon
+        // at runtime only changes the window. Glosso's linker takes the .res.
+        resources := tprint("{}/siv.res", options.output_directory);
+        _ = create_directory(options.output_directory);
+        if run_build_command(tprint(
+            "\"{}\" rc -o \"{}\" \"{}/assets/siv.rc\"", compiler_path(), resources, directory
+        )) == {
+            case .Ok;
+            case .Err(error); print("{}\n", error.message); exit(error.status);
+        }
+        options.linker_args.push(resources);
     }
 
     profile.set_options(options);
