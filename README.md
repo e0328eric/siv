@@ -12,7 +12,7 @@ examples/siv/build/siv path/to/image.gif
 examples/siv/build/siv path/to/folder
 ```
 
-The standard `Gui` backend requires native Linux with GLFW 3.4/OpenGL 3.3,
+The standard `Gui` backend requires native Linux with Wayland or X11 and OpenGL 3.3,
 or native Windows x86_64 MSVC/Direct3D 11. Linux automatically chooses
 Wayland when available; `--platform wayland` or `--platform x11` explicitly
 selects one. HiDPI rendering uses the display's physical framebuffer.
